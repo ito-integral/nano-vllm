@@ -1,6 +1,7 @@
 from copy import copy
 from enum import Enum, auto
 from itertools import count
+from time import perf_counter
 
 from nanovllm.sampling_params import SamplingParams
 
@@ -29,6 +30,9 @@ class Sequence:
         self.temperature = sampling_params.temperature
         self.max_tokens = sampling_params.max_tokens
         self.ignore_eos = sampling_params.ignore_eos
+        self.arrival_time = perf_counter()
+        self.first_token_time = None
+        self.finished_time = None
 
     def __len__(self):
         return self.num_tokens
@@ -60,6 +64,19 @@ class Sequence:
     def last_block_num_tokens(self):
         return self.num_tokens - (self.num_blocks - 1) * self.block_size
 
+    @property
+    def metrics(self):
+        assert self.first_token_time is not None and self.finished_time is not None
+        ttft = self.first_token_time - self.arrival_time
+        e2e = self.finished_time - self.arrival_time
+        tpot = (
+            (self.finished_time - self.first_token_time)
+            / (self.num_completion_tokens - 1)
+            if self.num_completion_tokens > 1
+            else None
+        )
+        return {"ttft": ttft, "tpot": tpot, "e2e": e2e}
+    
     def block(self, i):
         assert 0 <= i < self.num_blocks
         return self.token_ids[i*self.block_size: (i+1)*self.block_size]
@@ -68,6 +85,10 @@ class Sequence:
         self.token_ids.append(token_id)
         self.last_token = token_id
         self.num_tokens += 1
+        now = perf_counter()
+        if self.first_token_time is None:
+            self.first_token_time = now
+        self.finished_time = now
 
     def __getstate__(self):
         last_state = self.last_token if not self.is_prefill else self.token_ids
